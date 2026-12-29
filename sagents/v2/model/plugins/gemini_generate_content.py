@@ -81,6 +81,7 @@ _HOST_OWNED_FIELDS = frozenset(
         "generation_config",
     }
 )
+_EFFORT_LEVELS = frozenset({"minimal", "low", "medium", "high", "xhigh"})
 _EFFORT_BUDGETS = {"minimal": 128, "low": 1024, "medium": 4096, "high": 8192}
 # The GenerateContent video guide recommends the Files API above 20 MB.
 _DEFAULT_MAX_REQUEST_BYTES = 20_000_000
@@ -271,6 +272,14 @@ class GeminiGenerateContentModelProvider:
             },
         )
 
+    def _thinking_effort(self, effort: str) -> dict[str, str | int]:
+        if self.thinking_control == "budget":
+            if effort in _EFFORT_BUDGETS:
+                return {"thinkingBudget": _EFFORT_BUDGETS[effort]}
+        elif effort in _EFFORT_LEVELS:
+            return {"thinkingLevel": effort}
+        raise self._error("model.reasoning_effort_unsupported", effort)
+
     def diagnostic_request(self, request: ModelRequest) -> dict[str, Any]:
         self._validate_request(request)
         system, contents = self._contents(omit_historical_remote_media(request.messages))
@@ -295,13 +304,7 @@ class GeminiGenerateContentModelProvider:
                 self.config.reasoning_effort is not None
                 and request.reasoning_mode != "minimum"
             ):
-                effort = self.config.reasoning_effort
-                if effort not in _EFFORT_BUDGETS:
-                    raise self._error("model.reasoning_effort_unsupported", effort)
-                if self.thinking_control == "budget":
-                    thinking["thinkingBudget"] = _EFFORT_BUDGETS[effort]
-                else:
-                    thinking["thinkingLevel"] = effort
+                thinking.update(self._thinking_effort(self.config.reasoning_effort))
             if request.reasoning_mode == "minimum":
                 control, effort = minimum_reasoning_control(
                     self.config.invocation_strategy,
@@ -315,10 +318,7 @@ class GeminiGenerateContentModelProvider:
                 if control == "thinking_budget_zero":
                     thinking["thinkingBudget"] = 0
                 elif effort is not None:
-                    if self.thinking_control == "budget":
-                        thinking["thinkingBudget"] = _EFFORT_BUDGETS[effort]
-                    else:
-                        thinking["thinkingLevel"] = effort
+                    thinking.update(self._thinking_effort(effort))
                 elif control != "omit":
                     thinking["thinkingLevel"] = "minimal"
             generation["thinkingConfig"] = thinking

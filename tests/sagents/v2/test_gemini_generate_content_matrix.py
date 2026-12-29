@@ -308,6 +308,29 @@ async def test_signature_only_part_and_text_deltas_survive_json_round_trip():
         await client.aclose()
 
 
+@pytest.mark.parametrize("mode", [None, "minimum"])
+@pytest.mark.parametrize("control", ["level", "budget"])
+def test_xhigh_is_a_level_without_a_token_budget(mode, control):
+    provider = GeminiGenerateContentModelProvider(
+        GeminiGenerateContentConfig(
+            model="gemini-4-test", capabilities=CAPABILITIES,
+            thinking_control=control, reasoning_effort="xhigh",
+            invocation_strategy={"supported_reasoning_efforts": ["xhigh"]},
+        ),
+        client=object(),
+    )
+    req = request(reasoning_mode=mode)
+    if control == "budget":
+        with pytest.raises(SageV2Error) as error:
+            provider.diagnostic_request(req)
+        assert error.value.info.code == "model.reasoning_effort_unsupported"
+    else:
+        config = provider.diagnostic_request(req)["generationConfig"]
+        assert config["thinkingConfig"] == {
+            "includeThoughts": mode is None, "thinkingLevel": "xhigh",
+        }
+
+
 @pytest.mark.parametrize(
     ("model", "effort", "control"),
     [
